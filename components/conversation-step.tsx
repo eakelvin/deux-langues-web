@@ -5,116 +5,192 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
-import { SCENES } from "@/lib/data";
+import { getApi, practiceMessage } from "@/lib/api";
+import { connectRealtime, type RealtimeConnection } from "@/lib/realtime";
+import type { TurnRole } from "@/lib/types";
 
-function pickFrenchVoice() {
-  const voices = window.speechSynthesis.getVoices();
-  return (
-    voices.find((voice) => voice.lang === "fr-FR") ??
-    voices.find((voice) => voice.lang.toLowerCase().startsWith("fr"))
-  );
-}
+type ShownTurn = {
+  id: string;
+  role: TurnRole;
+  content: string;
+};
 
 export function ConversationStep({
   onBack,
-  onDone,
+  onSaved,
+  onOpenNotebook,
+  onOpenProgress,
+  doneCount,
+  streakDays,
 }: {
   onBack: () => void;
-  onDone: () => void;
+  onSaved: () => void | Promise<unknown>;
+  onOpenNotebook: () => void;
+  onOpenProgress: () => void;
+  doneCount: number;
+  streakDays: number | null;
 }) {
-  const [sceneId, setSceneId] = useState(SCENES[0].id);
-  const [shown, setShown] = useState(0);
-  const [listening, setListening] = useState(false);
-  const [finished, setFinished] = useState(false);
-  const [speakingKey, setSpeakingKey] = useState<string | null>(null);
-  const alive = useRef(true);
-  const scene = SCENES.find((item) => item.id === sceneId) ?? SCENES[0];
-  const visibleTurns = scene.turns.slice(0, shown);
-  const sampleLeft = shown < scene.turns.length;
+  const [phase, setPhase] = useState<"ready" | "connecting" | "live" | "ended">("ready");
+  const [turns, setTurns] = useState<ShownTurn[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [dueCount, setDueCount] = useState(0);
+  const connectionRef = useRef<RealtimeConnection | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const sessionRef = useRef<string | null>(null);
+  const seenRef = useRef(new Set<string>());
+  const generation = useRef(0);
+  const savedRef = useRef(onSaved);
+  savedRef.current = onSaved;
+
+  function stopLine() {
+    generation.current += 1;
+    connectionRef.current?.close();
+    connectionRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  }
 
   useEffect(() => {
-    alive.current = true;
-    window.speechSynthesis.getVoices();
-    const loadVoices = () => {
-      window.speechSynthesis.getVoices();
-    };
-    window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
     return () => {
-      alive.current = false;
-      window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
-      window.speechSynthesis.cancel();
+      stopLine();
     };
   }, []);
 
-  function stopSpeech() {
-    window.speechSynthesis.cancel();
-    setSpeakingKey(null);
+  function remember(role: TurnRole, content: string, itemId: string) {
+    if (seenRef.current.has(itemId)) return;
+    seenRef.current.add(itemId);
+    setTurns((current) => [...current, { id: itemId, role, content }]);
+    const sessionId = sessionRef.current;
+    if (!sessionId) return;
+    void getApi()
+      .addTurn(sessionId, role, content)
+      .then(() => savedRef.current())
+      .catch((reason: unknown) => setError(practiceMessage(reason)));
   }
 
-  function speak(text: string, key: string) {
-    if (!("speechSynthesis" in window)) return;
-    if (speakingKey === key) {
-      stopSpeech();
+  async function start() {
+    if (phase === "connecting" || phase === "live") return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("This browser can't use the microphone yet.");
       return;
     }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "fr-FR";
-    utterance.rate = 0.95;
-    const voice = pickFrenchVoice();
-    if (voice) utterance.voice = voice;
-    utterance.onend = () => {
-      if (alive.current) {
-        setSpeakingKey((current) => (current === key ? null : current));
+    const mine = generation.current + 1;
+    generation.current = mine;
+    setError(null);
+    setTurns([]);
+    seenRef.current = new Set();
+    setPhase("connecting");
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      if (mine !== generation.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
       }
-    };
-    utterance.onerror = () => {
-      if (alive.current) setSpeakingKey(null);
-    };
-    setSpeakingKey(key);
-    window.speechSynthesis.speak(utterance);
-  }
-
-  function chooseScene(nextId: string) {
-    stopSpeech();
-    setSceneId(nextId);
-    setShown(0);
-    setListening(false);
-    setFinished(false);
-  }
-
-  function commitTurn() {
-    const turn = scene.turns[shown];
-    if (!turn) {
-      setListening(false);
-      return;
+      const session = await getApi().createConversation();
+      if (mine !== generation.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      sessionRef.current = session.id;
+      const connection = await connectRealtime(session.clientSecret, stream, remember);
+      streamRef.current = null;
+      if (mine !== generation.current) {
+        connection.close();
+        return;
+      }
+      connectionRef.current = connection;
+      setPhase("live");
+    } catch (reason) {
+      stream?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      if (mine !== generation.current) return;
+      setPhase("ready");
+      setError(
+        reason instanceof Error && reason.message === "The conversation line didn't open."
+          ? reason.message
+          : reason instanceof DOMException
+            ? "The microphone stayed closed. Allow it in the browser, then try again."
+            : practiceMessage(reason),
+      );
     }
-    const nextShown = shown + 1;
-    setShown(nextShown);
-    setListening(false);
-    speak(turn.reply, `reply-${nextShown - 1}`);
   }
 
   function finish() {
-    stopSpeech();
-    setListening(false);
-    setFinished(true);
-    onDone();
+    stopLine();
+    setPhase("ended");
+    void Promise.resolve(savedRef.current());
+    void getApi()
+      .dueReviews()
+      .then((reviews) => setDueCount(reviews.items.length))
+      .catch(() => setDueCount(0));
   }
 
-  const correctedTogether = visibleTurns.map((turn) => turn.corrected).join(" ");
+  const streakLine =
+    streakDays === null
+      ? `${doneCount} of 3 done`
+      : streakDays === 1
+        ? `${doneCount} of 3 done · 1 day in a row`
+        : `${doneCount} of 3 done · ${streakDays} days in a row`;
+
+  if (phase === "ended") {
+    return (
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <h2 className="font-heading text-3xl leading-snug tracking-tight sm:text-4xl">
+            That’s today’s practice.
+          </h2>
+          <p className="text-sm text-muted-foreground">{streakLine}</p>
+        </div>
+
+        {error ? <p className="text-sm text-muted-foreground">{error}</p> : null}
+
+        <div className="flex flex-col gap-3">
+          {dueCount > 0 ? (
+            <Button
+              type="button"
+              className="h-14 rounded-xl text-base"
+              onClick={onOpenNotebook}
+            >
+              Review a note
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            className={dueCount > 0 ? "h-12 rounded-xl text-base" : "h-14 rounded-xl text-base"}
+            variant={dueCount > 0 ? "outline" : "default"}
+            onClick={onOpenProgress}
+          >
+            See progress
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-12 rounded-xl text-base"
+            onClick={() => void start()}
+          >
+            Speak again
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-12 rounded-xl text-base sm:w-fit sm:px-8"
+            onClick={onBack}
+          >
+            Back to mimic
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <Card>
       <CardHeader>
-        <CardDescription>
-          {scene.label} · you are {scene.you}
-        </CardDescription>
         <CardTitle>
           <h2 className="font-heading text-xl leading-snug font-medium sm:text-2xl">
             Conversation
@@ -122,140 +198,71 @@ export function ConversationStep({
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
-        <div className="flex flex-wrap gap-2">
-          {SCENES.map((item) => (
-            <Button
-              key={item.id}
-              type="button"
-              variant={item.id === scene.id ? "default" : "outline"}
-              className="h-10 rounded-xl px-4"
-              onClick={() => chooseScene(item.id)}
-            >
-              {item.label}
-            </Button>
-          ))}
-        </div>
         <p className="text-sm text-muted-foreground">
-          You are {scene.you}. The agent is {scene.partner}. Sample lines, so
-          you can try the shape of a chat.
+          Speak in French. I’ll answer when you finish a thought, and the notes come after.
         </p>
+        {error ? <p className="text-sm text-muted-foreground">{error}</p> : null}
 
         <div className="flex flex-col gap-3" aria-live="polite">
-          <AgentLine
-            partner={scene.partner}
-            text={scene.opening}
-            playing={speakingKey === "opening"}
-            onPlay={() => speak(scene.opening, "opening")}
-          />
-          {visibleTurns.map((turn, index) => (
-            <div key={`${scene.id}-${turn.said}`} className="flex flex-col gap-3">
+          {turns.map((turn) =>
+            turn.role === "user" ? (
               <p
+                key={turn.id}
                 lang="fr"
                 className="max-w-[85%] self-end rounded-2xl bg-accent px-4 py-3 font-heading text-lg leading-relaxed"
               >
-                <span className="mb-1 block font-sans text-xs text-muted-foreground">
-                  You
-                </span>
-                {turn.said}
+                <span className="mb-1 block font-sans text-xs text-muted-foreground">You</span>
+                {turn.content}
               </p>
-              <AgentLine
-                partner={scene.partner}
-                text={turn.reply}
-                playing={speakingKey === `reply-${index}`}
-                onPlay={() => speak(turn.reply, `reply-${index}`)}
-              />
-            </div>
-          ))}
+            ) : (
+              <div
+                key={turn.id}
+                className="max-w-[85%] self-start rounded-2xl bg-secondary/80 px-4 py-3"
+              >
+                <p className="text-xs text-muted-foreground">Partner</p>
+                <p lang="fr" className="mt-1 font-heading text-lg leading-relaxed">
+                  {turn.content}
+                </p>
+              </div>
+            ),
+          )}
         </div>
 
-        {finished ? (
-          <div className="flex flex-col gap-4">
-            <h3 className="font-heading text-lg">After you finished</h3>
-            <ol className="grid gap-3 xl:grid-cols-2">
-              {visibleTurns.map((turn) => {
-                const changed = turn.said !== turn.corrected;
-                return (
-                  <li
-                    key={turn.said}
-                    className="rounded-xl bg-secondary/80 px-3 py-3"
-                  >
-                    <p className="text-xs text-muted-foreground">You said</p>
-                    <p
-                      lang="fr"
-                      className={cn(
-                        "mt-1 leading-relaxed",
-                        changed && "text-muted-foreground"
-                      )}
-                    >
-                      {turn.said}
-                    </p>
-                    <p className="mt-3 text-xs text-muted-foreground">Corrected</p>
-                    <p lang="fr" className="mt-1 font-heading text-base leading-relaxed">
-                      {turn.corrected}
-                    </p>
-                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                      {turn.reason}
-                    </p>
-                  </li>
-                );
-              })}
-            </ol>
-            <div className="rounded-xl bg-accent px-3 py-3">
-              <p className="text-xs text-muted-foreground">
-                What you said, cleared up
-              </p>
-              <p lang="fr" className="mt-2 font-heading text-lg leading-relaxed">
-                {correctedTogether}
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {listening ? (
-              <p className="text-sm text-muted-foreground">
-                Take your time. I’ll answer when you’re done.
-              </p>
-            ) : null}
-            {!listening && shown > 0 && !sampleLeft ? (
-              <p className="text-sm text-muted-foreground">
-                That’s the sample. Finish when you want the notes.
-              </p>
-            ) : null}
-            {sampleLeft ? (
-              <Button
-                type="button"
-                className="h-14 rounded-xl text-base"
-                onClick={() => {
-                  if (listening) {
-                    commitTurn();
-                    return;
-                  }
-                  stopSpeech();
-                  setListening(true);
-                }}
-              >
-                {listening ? "Done speaking" : "Speak"}
-              </Button>
-            ) : null}
-            {shown > 0 && !listening ? (
-              <Button
-                type="button"
-                variant="outline"
-                className="h-12 rounded-xl text-base"
-                onClick={finish}
-              >
-                Finish
-              </Button>
-            ) : null}
-          </div>
-        )}
+        {phase === "live" ? (
+          <p className="text-sm text-muted-foreground">Listening. Take your time.</p>
+        ) : null}
+        {phase === "connecting" ? (
+          <p className="text-sm text-muted-foreground">Opening the line…</p>
+        ) : null}
+
+        <div className="flex flex-col gap-3">
+          {phase === "ready" ? (
+            <Button
+              type="button"
+              className="h-14 rounded-xl text-base"
+              onClick={() => void start()}
+            >
+              Start
+            </Button>
+          ) : null}
+          {phase === "live" ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-12 rounded-xl text-base"
+              onClick={finish}
+            >
+              Finish
+            </Button>
+          ) : null}
+        </div>
 
         <Button
           type="button"
           variant="outline"
           className="h-12 rounded-xl text-base sm:w-fit sm:px-8"
           onClick={() => {
-            stopSpeech();
+            stopLine();
             onBack();
           }}
         >
@@ -263,33 +270,5 @@ export function ConversationStep({
         </Button>
       </CardContent>
     </Card>
-  );
-}
-
-function AgentLine({
-  partner,
-  text,
-  playing,
-  onPlay,
-}: {
-  partner: string;
-  text: string;
-  playing: boolean;
-  onPlay: () => void;
-}) {
-  return (
-    <div className="max-w-[85%] self-start rounded-2xl bg-secondary/80 px-4 py-3">
-      <p className="text-xs text-muted-foreground">{partner}</p>
-      <p lang="fr" className="mt-1 font-heading text-lg leading-relaxed">
-        {text}
-      </p>
-      <button
-        type="button"
-        className="mt-2 text-sm text-foreground underline-offset-4 hover:underline"
-        onClick={onPlay}
-      >
-        {playing ? "Stop" : "Play"}
-      </button>
-    </div>
   );
 }

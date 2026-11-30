@@ -1,56 +1,76 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { STARTER } from "@/lib/data";
+import { Textarea } from "@/components/ui/textarea";
+import { getApi, practiceMessage } from "@/lib/api";
+import { formatShortDate, labelCategory, labelFlow } from "@/lib/format";
+import type { DueReview, Note, ReviewAnswer, ReviewResult } from "@/lib/types";
 
 export function NotebookView() {
-  const [notes, setNotes] = useState(STARTER);
-  const [filter, setFilter] = useState<"review" | "learned">("review");
-  const [queue, setQueue] = useState<string[] | null>(null);
+  const [notes, setNotes] = useState<Note[] | null>(null);
+  const [due, setDue] = useState<DueReview[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [queue, setQueue] = useState<DueReview[] | null>(null);
   const [index, setIndex] = useState(0);
-  const [revealed, setRevealed] = useState(false);
+  const [attempt, setAttempt] = useState("");
+  const [outcome, setOutcome] = useState<ReviewAnswer | null>(null);
+  const [pending, setPending] = useState(false);
 
-  const visible = notes.filter((note) =>
-    filter === "learned" ? note.learned : !note.learned
-  );
-  const current = queue ? notes.find((note) => note.id === queue[index]) : null;
+  function load() {
+    setError(null);
+    return Promise.all([getApi().listNotes(), getApi().dueReviews()])
+      .then(([listed, reviews]) => {
+        setNotes(listed.notes);
+        setDue(reviews.items);
+      })
+      .catch((reason: unknown) => setError(practiceMessage(reason)));
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([getApi().listNotes(), getApi().dueReviews()])
+      .then(([listed, reviews]) => {
+        if (cancelled) return;
+        setNotes(listed.notes);
+        setDue(reviews.items);
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) setError(practiceMessage(reason));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const current = queue?.[index] ?? null;
   const reviewDone = queue !== null && index >= queue.length;
 
-  function practice(id: string, learned?: boolean) {
-    setNotes((items) =>
-      items.map((note) =>
-        note.id === id
-          ? {
-            ...note,
-            practiced: note.practiced + 1,
-            learned: learned ?? note.learned,
-          }
-          : note
-      )
-    );
-  }
-
-  function toggleLearned(id: string) {
-    setNotes((items) =>
-      items.map((note) =>
-        note.id === id ? { ...note, learned: !note.learned } : note
-      )
-    );
-  }
-
   function startReview() {
-    setQueue(notes.filter((note) => !note.learned).map((note) => note.id));
+    if (!due || due.length === 0) return;
+    setQueue(due);
     setIndex(0);
-    setRevealed(false);
+    setAttempt("");
+    setOutcome(null);
   }
 
-  function answer(learned: boolean) {
-    const id = queue?.[index];
-    if (!id) return;
-    practice(id, learned);
-    setRevealed(false);
+  async function answer(result: ReviewResult) {
+    if (!current || !attempt.trim() || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const saved = await getApi().answerReview(current.id, result, attempt.trim());
+      setOutcome(saved);
+    } catch (reason) {
+      setError(practiceMessage(reason));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function nextItem() {
+    setOutcome(null);
+    setAttempt("");
     setIndex((value) => value + 1);
   }
 
@@ -59,10 +79,14 @@ export function NotebookView() {
       <header>
         <h1 className="font-heading text-4xl tracking-tight sm:text-5xl">Notebook</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-          Sample notes, so you can try the list. Later, words you miss will
-          land here on their own.
+          Phrases from your practice, with the correction beside them.
         </p>
       </header>
+
+      {error ? <p className="text-sm text-muted-foreground">{error}</p> : null}
+      {notes === null && !error ? (
+        <p className="text-sm text-muted-foreground">One moment.</p>
+      ) : null}
 
       {queue ? (
         <div className="rounded-2xl bg-card px-5 py-6 ring-1 ring-foreground/10 sm:px-8">
@@ -73,7 +97,10 @@ export function NotebookView() {
                 type="button"
                 variant="outline"
                 className="h-12 w-fit rounded-xl px-6 text-base"
-                onClick={() => setQueue(null)}
+                onClick={() => {
+                  setQueue(null);
+                  void load();
+                }}
               >
                 Back to the list
               </Button>
@@ -83,86 +110,82 @@ export function NotebookView() {
               <p className="text-sm text-muted-foreground">
                 {index + 1} of {queue.length}
               </p>
+              <p className="text-sm capitalize text-muted-foreground">
+                {labelFlow(current.flow)} · {labelCategory(current.category)}
+              </p>
               <p lang="fr" className="font-heading text-3xl leading-snug">
                 {current.phrase}
               </p>
-              {revealed ? (
+              <p lang="fr" className="text-muted-foreground">
+                {current.original}
+              </p>
+              {outcome ? (
                 <>
                   <p lang="fr" className="font-heading text-xl leading-relaxed">
-                    {current.correction}
+                    {outcome.corrected}
                   </p>
-                  <p lang="fr" className="text-muted-foreground">
-                    {current.example}
-                  </p>
+                  <p className="text-muted-foreground">{outcome.explanation}</p>
+                  <Button
+                    type="button"
+                    className="h-12 w-fit rounded-xl px-6 text-base"
+                    onClick={nextItem}
+                  >
+                    Next
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Textarea
+                    lang="fr"
+                    rows={3}
+                    value={attempt}
+                    aria-label="Your correction"
+                    placeholder="Écris la correction."
+                    className="min-h-24 resize-none px-3 py-3 text-base leading-relaxed md:text-base"
+                    onChange={(event) => setAttempt(event.target.value)}
+                  />
                   <div className="flex flex-wrap gap-3">
                     <Button
                       type="button"
                       variant="outline"
                       className="h-12 rounded-xl px-6 text-base"
-                      onClick={() => answer(false)}
+                      disabled={!attempt.trim() || pending}
+                      onClick={() => void answer("incorrect")}
                     >
-                      Again
+                      Not yet
                     </Button>
                     <Button
                       type="button"
                       className="h-12 rounded-xl px-6 text-base"
-                      onClick={() => answer(true)}
+                      disabled={!attempt.trim() || pending}
+                      onClick={() => void answer("correct")}
                     >
-                      Learned
+                      I had it
                     </Button>
                   </div>
                 </>
-              ) : (
-                <Button
-                  type="button"
-                  className="h-12 w-fit rounded-xl px-6 text-base"
-                  onClick={() => setRevealed(true)}
-                >
-                  Show the correction
-                </Button>
               )}
             </div>
           ) : null}
         </div>
-      ) : (
+      ) : notes ? (
         <>
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              className={cn(
-                "text-sm",
-                filter === "review" ? "text-foreground" : "text-muted-foreground"
-              )}
-              onClick={() => setFilter("review")}
-            >
-              To review
-            </button>
-            <button
-              type="button"
-              className={cn(
-                "text-sm",
-                filter === "learned" ? "text-foreground" : "text-muted-foreground"
-              )}
-              onClick={() => setFilter("learned")}
-            >
-              Learned
-            </button>
             <Button
               type="button"
               variant="outline"
               className="ml-auto h-10 rounded-xl px-4"
               onClick={startReview}
-              disabled={notes.every((note) => note.learned)}
+              disabled={!due || due.length === 0}
             >
-              Review
+              Review{due ? ` ${due.length}` : ""}
             </Button>
           </div>
-
-          {visible.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Nothing in this pile.</p>
+          {notes.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing here yet.</p>
           ) : (
             <ul className="grid gap-4 lg:grid-cols-2">
-              {visible.map((note) => (
+              {notes.map((note) => (
                 <li
                   key={note.id}
                   className="flex flex-col gap-3 rounded-2xl bg-card px-4 py-4 ring-1 ring-foreground/10"
@@ -171,39 +194,26 @@ export function NotebookView() {
                     <p lang="fr" className="font-heading text-xl">
                       {note.phrase}
                     </p>
-                    <p className="shrink-0 text-sm text-muted-foreground">{note.date}</p>
-                  </div>
-                  <p lang="fr" className="leading-relaxed">
-                    {note.correction}
-                  </p>
-                  <p lang="fr" className="text-sm text-muted-foreground">
-                    {note.example}
-                  </p>
-                  <div className="mt-auto flex flex-wrap items-center gap-3 pt-1">
-                    <p className="text-sm text-muted-foreground tabular-nums">
-                      Practiced {note.practiced}
+                    <p className="shrink-0 text-sm text-muted-foreground">
+                      {formatShortDate(note.createdAt)}
                     </p>
-                    <button
-                      type="button"
-                      className="text-sm underline-offset-4 hover:underline"
-                      onClick={() => practice(note.id)}
-                    >
-                      I practiced this
-                    </button>
-                    <button
-                      type="button"
-                      className="text-sm underline-offset-4 hover:underline"
-                      onClick={() => toggleLearned(note.id)}
-                    >
-                      {note.learned ? "Not learned yet" : "Mark learned"}
-                    </button>
                   </div>
+                  <p className="text-sm capitalize text-muted-foreground">
+                    {labelFlow(note.flow)} · {labelCategory(note.category)}
+                  </p>
+                  <p lang="fr" className="leading-relaxed">
+                    {note.corrected}
+                  </p>
+                  <p className="text-sm text-muted-foreground">{note.explanation}</p>
+                  <p className="mt-auto text-sm text-muted-foreground tabular-nums">
+                    Practiced {note.repeats}
+                  </p>
                 </li>
               ))}
             </ul>
           )}
         </>
-      )}
+      ) : null}
     </section>
   );
 }
