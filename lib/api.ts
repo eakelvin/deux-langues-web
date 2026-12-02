@@ -1,4 +1,5 @@
 import type {
+  AuthUser,
   Conversation,
   ConversationSession,
   ConversationTurn,
@@ -34,6 +35,7 @@ export function createApi(baseUrl: string) {
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${root}${path}`, {
       method,
+      credentials: "include",
       headers: body === undefined ? undefined : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -41,10 +43,23 @@ export function createApi(baseUrl: string) {
       const payload = (await response.json().catch(() => null)) as { message?: string } | null;
       throw new ApiError(response.status, payload?.message ?? response.statusText);
     }
-    return response.json() as Promise<T>;
+    if (response.status === 204) return undefined as T;
+    const text = await response.text();
+    if (!text) return undefined as T;
+    return JSON.parse(text) as T;
   }
 
   return {
+    register: (input: { name: string; email: string; password: string }) =>
+      request<{ user: AuthUser }>("POST", "/auth/register", input),
+
+    login: (input: { email: string; password: string }) =>
+      request<{ user: AuthUser }>("POST", "/auth/login", input),
+
+    me: () => request<{ user: AuthUser }>("GET", "/auth/me"),
+
+    logout: () => request<{ message: string }>("POST", "/auth/logout"),
+
     /** Start a written exercise and receive its topic. */
     createWriting: () => request<Exercise>("POST", "/writing"),
 

@@ -11,6 +11,8 @@ import { ConversationStep } from "@/components/conversation-step";
 import { MimicStep } from "@/components/mimic-step";
 import { NotebookView } from "@/components/notebook-view";
 import { ProgressView } from "@/components/progress-view";
+import { useAuthUser } from "@/components/auth-gate";
+import { UserMenu } from "@/components/user-menu";
 import { WritingStep } from "@/components/writing-step";
 import { getApi, practiceMessage } from "@/lib/api";
 import { formatLongDate } from "@/lib/format";
@@ -19,6 +21,7 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 
 export function TodayScreen() {
+  const user = useAuthUser();
   const [place, setPlace] = useState<"today" | "notebook" | "progress">("today");
   const [view, setView] = useState<"writing" | "mimic" | "conversation">("writing");
   const [streak, setStreak] = useState<Streak | null>(null);
@@ -69,10 +72,10 @@ export function TodayScreen() {
   return (
     <main className="mx-auto w-full max-w-7xl flex-1 px-5 py-8 sm:px-8 lg:px-10 lg:py-12">
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-3">
-        <Link href="/">
-          <p className="font-heading text-2xl tracking-tight">DeuxLangues</p>
+        <Link href="/" className="font-heading text-2xl tracking-tight">
+          DeuxLangues
         </Link>
-        <nav aria-label="Sections" className="flex gap-6">
+        <nav aria-label="Sections" className="flex flex-wrap items-center gap-6">
           {(
             [
               ["today", "Today"],
@@ -93,6 +96,7 @@ export function TodayScreen() {
               {label}
             </button>
           ))}
+          <UserMenu user={user} />
         </nav>
       </div>
 

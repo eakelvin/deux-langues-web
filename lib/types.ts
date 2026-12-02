@@ -1,3 +1,12 @@
+export type AuthUser = {
+  id: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export const flows = ["written", "mimic", "conversation"] as const;
 export const errorCategories = [
   "adjective_agreement",
