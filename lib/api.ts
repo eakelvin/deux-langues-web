@@ -29,8 +29,14 @@ export function practiceMessage(error: unknown) {
   return "The practice service didn't answer. Try again in a moment.";
 }
 
+function normalizeBaseUrl(baseUrl: string) {
+  const trimmed = baseUrl.trim().replace(/\/$/, "");
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
 export function createApi(baseUrl: string) {
-  const root = baseUrl.replace(/\/$/, "");
+  const root = normalizeBaseUrl(baseUrl);
 
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const response = await fetch(`${root}${path}`, {
