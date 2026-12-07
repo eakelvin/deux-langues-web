@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError, getApi } from "@/lib/api";
 import type { AuthUser } from "@/lib/types";
 
@@ -15,12 +15,22 @@ export function useAuthUser() {
   return user;
 }
 
+function loginHref(pathname: string, search: string) {
+  const next = `${pathname}${search}`;
+  return `/login?next=${encodeURIComponent(next || "/today")}`;
+}
+
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const search = searchParams.toString();
   const [user, setUser] = useState<AuthUser | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    const query = search ? `?${search}` : "";
+
     getApi()
       .me()
       .then((payload) => {
@@ -28,16 +38,18 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       })
       .catch((reason: unknown) => {
         if (cancelled) return;
+        const href = loginHref(pathname, query);
         if (reason instanceof ApiError && reason.status === 401) {
-          router.replace("/login?next=/today");
+          router.replace(href);
           return;
         }
-        router.replace("/login?next=/today");
+        router.replace(href);
       });
+
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [pathname, router, search]);
 
   if (!user) {
     return (
