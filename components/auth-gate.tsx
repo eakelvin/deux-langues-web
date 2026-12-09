@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { AuthPageSkeleton } from "@/components/page-skeleton";
 import { ApiError, getApi } from "@/lib/api";
 import type { AuthUser } from "@/lib/types";
 
@@ -52,11 +53,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   }, [pathname, router, search]);
 
   if (!user) {
-    return (
-      <main className="mx-auto flex min-h-full w-full max-w-3xl flex-1 items-center px-5 py-8">
-        <p className="text-sm text-muted-foreground">One moment.</p>
-      </main>
-    );
+    return <AuthPageSkeleton />;
   }
 
   return <AuthContext.Provider value={user}>{children}</AuthContext.Provider>;

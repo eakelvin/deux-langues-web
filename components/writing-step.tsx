@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { PracticeStepSkeleton } from "@/components/page-skeleton";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { getApi, practiceMessage } from "@/lib/api";
@@ -79,9 +80,7 @@ export function WritingStep({
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">Writing</p>
-        {!exercise && !error ? (
-          <p className="text-sm text-muted-foreground">One moment.</p>
-        ) : null}
+        {!exercise && !error ? <PracticeStepSkeleton /> : null}
         {error ? <p className="text-sm text-muted-foreground">{error}</p> : null}
         {exercise ? (
           <h1
@@ -186,7 +185,8 @@ export function WritingStep({
           <Button
             type="button"
             className="h-12 w-full rounded-xl text-base sm:w-fit sm:min-w-56 sm:px-8"
-            disabled={!draft.trim() || pending}
+            disabled={!draft.trim()}
+            loading={pending}
             onClick={() => void submit()}
           >
             {pending ? "Looking it over…" : "Show corrections"}

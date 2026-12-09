@@ -135,7 +135,7 @@ export function LoginForm() {
         <Button
           type="submit"
           className="h-14 rounded-xl text-base"
-          disabled={pending}
+          loading={pending}
         >
           {pending
             ? mode === "signup"

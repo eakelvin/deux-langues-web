@@ -14,6 +14,8 @@ import { ProgressView } from "@/components/progress-view";
 import { useAuthUser } from "@/components/auth-gate";
 import { UserMenu } from "@/components/user-menu";
 import { WritingStep } from "@/components/writing-step";
+import { PracticeStepSkeleton } from "@/components/page-skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { getApi, practiceMessage } from "@/lib/api";
 import { formatLongDate } from "@/lib/format";
 import type { Streak } from "@/lib/types";
@@ -112,7 +114,11 @@ export function TodayScreen() {
         <div className="mx-auto mt-10 w-full max-w-3xl">
           <header className="flex flex-col gap-3">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-muted-foreground">
-              <p>{streak ? formatLongDate(streak.date) : "One moment."}</p>
+              {streak ? (
+                <p>{formatLongDate(streak.date)}</p>
+              ) : (
+                <Skeleton className="h-4 w-36" />
+              )}
               {streakLabel ? (
                 <>
                   <span aria-hidden="true">·</span>
@@ -192,9 +198,7 @@ export function TodayScreen() {
                   : "Conversation"
             }
           >
-            {!streak && !streakError ? (
-              <p className="text-sm text-muted-foreground">One moment.</p>
-            ) : null}
+            {!streak && !streakError ? <PracticeStepSkeleton /> : null}
             {streak && view === "writing" ? (
               <WritingStep
                 day={streak.date}

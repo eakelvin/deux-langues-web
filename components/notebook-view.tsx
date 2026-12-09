@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PanelSkeleton } from "@/components/page-skeleton";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { getApi, practiceMessage } from "@/lib/api";
@@ -15,7 +16,7 @@ export function NotebookView() {
   const [index, setIndex] = useState(0);
   const [attempt, setAttempt] = useState("");
   const [outcome, setOutcome] = useState<ReviewAnswer | null>(null);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<ReviewResult | null>(null);
 
   function load() {
     setError(null);
@@ -56,7 +57,7 @@ export function NotebookView() {
 
   async function answer(result: ReviewResult) {
     if (!current || !attempt.trim() || pending) return;
-    setPending(true);
+    setPending(result);
     setError(null);
     try {
       const saved = await getApi().answerReview(current.id, result, attempt.trim());
@@ -64,7 +65,7 @@ export function NotebookView() {
     } catch (reason) {
       setError(practiceMessage(reason));
     } finally {
-      setPending(false);
+      setPending(null);
     }
   }
 
@@ -84,9 +85,7 @@ export function NotebookView() {
       </header>
 
       {error ? <p className="text-sm text-muted-foreground">{error}</p> : null}
-      {notes === null && !error ? (
-        <p className="text-sm text-muted-foreground">One moment.</p>
-      ) : null}
+      {notes === null && !error ? <PanelSkeleton rows={4} /> : null}
 
       {queue ? (
         <div className="rounded-2xl bg-card px-5 py-6 ring-1 ring-foreground/10 sm:px-8">
@@ -149,7 +148,8 @@ export function NotebookView() {
                       type="button"
                       variant="outline"
                       className="h-12 rounded-xl px-6 text-base"
-                      disabled={!attempt.trim() || pending}
+                      disabled={!attempt.trim() || pending !== null}
+                      loading={pending === "incorrect"}
                       onClick={() => void answer("incorrect")}
                     >
                       Not yet
@@ -157,7 +157,8 @@ export function NotebookView() {
                     <Button
                       type="button"
                       className="h-12 rounded-xl px-6 text-base"
-                      disabled={!attempt.trim() || pending}
+                      disabled={!attempt.trim() || pending !== null}
+                      loading={pending === "correct"}
                       onClick={() => void answer("correct")}
                     >
                       I had it

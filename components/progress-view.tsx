@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PanelSkeleton } from "@/components/page-skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { getApi, practiceMessage } from "@/lib/api";
 import { formatRate, formatShare, formatShortDate } from "@/lib/format";
 import type { Progress } from "@/lib/types";
@@ -56,7 +58,16 @@ export function ProgressView() {
       </header>
 
       {error ? <p className="text-sm text-muted-foreground">{error}</p> : null}
-      {!progress && !error ? <p className="text-sm text-muted-foreground">One moment.</p> : null}
+      {!progress && !error ? (
+        <div className="flex flex-col gap-8" aria-busy="true" aria-label="Loading">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }, (_, index) => (
+              <Skeleton key={index} className="h-24 rounded-2xl" />
+            ))}
+          </div>
+          <PanelSkeleton rows={1} />
+        </div>
+      ) : null}
 
       {progress ? (
         <>

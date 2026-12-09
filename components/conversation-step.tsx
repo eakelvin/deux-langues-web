@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
 import { getApi, practiceMessage } from "@/lib/api";
 import { connectRealtime, type RealtimeConnection } from "@/lib/realtime";
 import type { TurnRole } from "@/lib/types";
@@ -232,7 +233,10 @@ export function ConversationStep({
           <p className="text-sm text-muted-foreground">Listening. Take your time.</p>
         ) : null}
         {phase === "connecting" ? (
-          <p className="text-sm text-muted-foreground">Opening the line…</p>
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner />
+            Opening the line…
+          </p>
         ) : null}
 
         <div className="flex flex-col gap-3">
@@ -243,6 +247,11 @@ export function ConversationStep({
               onClick={() => void start()}
             >
               Start
+            </Button>
+          ) : null}
+          {phase === "connecting" ? (
+            <Button type="button" className="h-14 rounded-xl text-base" loading>
+              Opening…
             </Button>
           ) : null}
           {phase === "live" ? (

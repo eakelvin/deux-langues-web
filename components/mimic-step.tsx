@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 // Recording restore: also import useRef
+import { PracticeStepSkeleton } from "@/components/page-skeleton";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -273,9 +274,7 @@ export function MimicStep({
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
-        {!exercise && !error ? (
-          <p className="text-sm text-muted-foreground">One moment.</p>
-        ) : null}
+        {!exercise && !error ? <PracticeStepSkeleton /> : null}
         {error ? <p className="text-sm text-muted-foreground">{error}</p> : null}
         {exercise ? (
           <div lang="fr" className="flex flex-col gap-4">
@@ -358,7 +357,8 @@ export function MimicStep({
             <Button
               type="button"
               className="h-12 rounded-xl text-base sm:w-fit sm:px-8"
-              disabled={!transcript.trim() || pending}
+              disabled={!transcript.trim()}
+              loading={pending}
               onClick={() => void saveReading()}
             >
               {pending ? "Saving…" : "Save this reading"}

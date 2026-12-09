@@ -12,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Spinner } from "@/components/ui/spinner";
 import { getApi, practiceMessage } from "@/lib/api";
 import type { AuthUser } from "@/lib/types";
 
@@ -71,6 +72,7 @@ export function UserMenu({ user }: { user: AuthUser }) {
           disabled={pending}
           onClick={() => void signOut()}
         >
+          {pending ? <Spinner data-icon="inline-start" /> : null}
           {pending ? "Signing out…" : "Sign out"}
         </DropdownMenuItem>
         {error ? (
